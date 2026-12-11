@@ -124,3 +124,8 @@ Built on work from [shorts-maker-gpu](https://github.com/artryazanov/shorts-make
 and [Auto-YouTube-Shorts-Maker](https://github.com/Binary-Bytes/Auto-YouTube-Shorts-Maker).
 
 [Support the project](https://www.buymeacoffee.com/divyaprakash0426) -- donations go to charity.
+
+
+### Custom editing prompts
+
+Generate → **나만의 편집 프롬프트** accepts instructions for captions, effects and clip timing. Preview the validated plan before starting. See [사용자 프롬프트 편집 가이드](docs/PROMPT_EDITING.md) for supported effects, examples and limitations.

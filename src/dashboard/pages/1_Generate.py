@@ -329,6 +329,10 @@ def render() -> None:
 
     st.divider()
 
+    from dashboard.components.edit_prompt import render_edit_prompt
+    render_edit_prompt(values, extras)
+    st.divider()
+
     # Job control section
     manager = get_process_manager()
     status = manager.status()
@@ -392,3 +396,4 @@ def render() -> None:
 
 if __name__ == "__main__":
     render()
+

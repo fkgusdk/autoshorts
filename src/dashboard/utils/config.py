@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
@@ -189,7 +191,7 @@ def iter_fields() -> Iterable[EnvField]:
 
 def load_env_values() -> Tuple[Dict[str, str], Dict[str, str]]:
     defaults = {field.name: str(field.default) for field in iter_fields()}
-    env_values = dotenv_values(str(ENV_PATH)) if ENV_PATH.exists() else {}
+    env_values = dotenv_values(str(ENV_PATH), interpolate=False) if ENV_PATH.exists() else {}
     values = dict(defaults)
     for key, value in env_values.items():
         if value is None:
@@ -240,5 +242,8 @@ def save_env_values(values: Dict[str, Any], extras: Optional[Dict[str, str]] = N
         for key, value in sorted(extras.items()):
             if key in field_map or value is None:
                 continue
-            lines.append(f"{key}={value}")
+            text = str(value)
+            encoded = text if re.fullmatch(r"[A-Za-z0-9_./:-]*", text) else json.dumps(text, ensure_ascii=False)
+            lines.append(f"{key}={encoded}")
     ENV_PATH.write_text("\n".join(lines) + "\n")
+

@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import List, Optional
 
+from edit_director import subtitle_overrides
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -40,14 +41,15 @@ class SubtitleConfig:
     @classmethod
     def from_env(cls) -> "SubtitleConfig":
         """Create config from environment variables."""
+        custom = subtitle_overrides()
         return cls(
-            font_family=os.getenv("SUBTITLE_FONT", "Bangers"),
-            font_size=int(os.getenv("SUBTITLE_FONT_SIZE", "48")),
-            text_color=os.getenv("SUBTITLE_TEXT_COLOR", "#FFFFFF"),
+            font_family=custom.get("font_family", os.getenv("SUBTITLE_FONT", "Bangers")),
+            font_size=custom.get("font_size", int(os.getenv("SUBTITLE_FONT_SIZE", "48"))),
+            text_color=custom.get("text_color", os.getenv("SUBTITLE_TEXT_COLOR", "#FFFFFF")),
             highlight_color=os.getenv("SUBTITLE_HIGHLIGHT_COLOR", "#00ff88"),
             shadow_color=os.getenv("SUBTITLE_SHADOW_COLOR", "#000000"),
             shadow_offset=int(os.getenv("SUBTITLE_SHADOW_OFFSET", "2")),
-            position=os.getenv("SUBTITLE_POSITION", "bottom"),
+            position=custom.get("position", os.getenv("SUBTITLE_POSITION", "bottom")),
             margin_bottom=int(os.getenv("SUBTITLE_MARGIN_BOTTOM", "50")),
         )
 
@@ -169,6 +171,9 @@ def apply_pycaps_subtitles(
     if config is None:
         config = SubtitleConfig.from_env()
     
+    if set(subtitle_overrides()) - {"template"}:
+        # Template CSS overrides these fields; use ASS when an exact style is requested.
+        return _apply_ffmpeg_subtitles(video_path, srt_path, output_path, config)
     logging.info(f"Applying PyCaps subtitles to: {video_path.name}")
     
     # Run PyCaps in a separate process to avoid Playwright Sync API conflict with asyncio
@@ -384,7 +389,7 @@ def _run_pycaps_worker(video_path_str: str, srt_path_str: str, output_path_str: 
                 return document
 
         # Get template from environment or use default
-        template_name = os.getenv("PYCAPS_TEMPLATE", "hype")
+        template_name = subtitle_overrides().get("template", os.getenv("PYCAPS_TEMPLATE", "hype"))
         
         # Use native PyCaps template styling (no custom CSS overrides)
         # The template handles fonts, colors, animations automatically
@@ -465,6 +470,11 @@ def _apply_ffmpeg_subtitles(
             "-c:a", "copy",
             str(output_path.resolve())
         ]
+        if set(subtitle_overrides()) - {"template"}:
+            cmd[cmd.index("-c:v") + 1] = "libx264"
+            cmd[cmd.index("-preset") + 1] = "veryfast"
+            cmd[cmd.index("-cq")] = "-crf"
+            cmd[-1:-1] = ["-threads", "1", "-filter_threads", "1", "-pix_fmt", "yuv420p"]
         result = subprocess.run(cmd, cwd=working_dir, capture_output=True, text=True)
     
     if result.returncode != 0:
@@ -506,6 +516,7 @@ def _convert_srt_to_ass(srt_path: Path, ass_path: Path, config: SubtitleConfig) 
     text_color = _hex_to_ass_color(config.text_color)
     outline_color = _hex_to_ass_color(config.shadow_color)
     
+    alignment = {"bottom": 2, "center": 5, "top": 8}.get(config.position, 2)
     ass_header = f"""[Script Info]
 Title: Generated Subtitles
 ScriptType: v4.00+
@@ -515,7 +526,7 @@ PlayResY: 1080
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,{config.font_family},{config.font_size},{text_color},&H000000FF,{outline_color},&H00000000,1,0,0,0,100,100,0,0,1,{config.shadow_offset},0,2,10,10,{config.margin_bottom},1
+Style: Default,{config.font_family},{config.font_size},{text_color},&H000000FF,{outline_color},&H00000000,1,0,0,0,100,100,0,0,1,{config.shadow_offset},0,{alignment},10,10,{config.margin_bottom},1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -1496,3 +1507,4 @@ def _parse_srt_with_timing(srt_path: Path) -> list:
     except Exception as e:
         logging.warning(f"Failed to parse SRT for timing: {e}")
         return []
+

@@ -33,14 +33,14 @@ try:
 except ImportError:
     resource = None
 import subprocess
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import List, Sequence, Tuple, Optional
 
 import numpy as np
 from dotenv import load_dotenv
 # Decord reads native decoder settings when its shared library is imported.
-load_dotenv()
+load_dotenv(interpolate=False)
 # moviepy is removed from the rendering path.
 # We only import it if strictly necessary for some legacy helper, but we try to avoid it.
 # import moviepy.editor as mp # Removed
@@ -66,6 +66,8 @@ from tqdm import tqdm
 
 # AI Provider and Subtitle modules
 import content_types
+from edit_director import (prepare_plan, current_plan, core_duration, expand_window,
+                           requested_ranges, apply_effects)
 from ai_providers import (
     get_analyzer,
     ClipScore,
@@ -2088,6 +2090,9 @@ def rank_scenes_with_ai(
 def process_video(video_file: Path, config: ProcessingConfig, output_dir: Path) -> None:
     """Process a single video file and generate short clips."""
 
+    plan = current_plan()
+    if plan and _is_debug_skip_analysis():
+        raise ValueError("Disable DEBUG_SKIP_ANALYSIS when using an editing prompt; cached clips may have different edits")
     logging.info("\nProcess: %s", video_file.name)
 
     # ==========================================================================
@@ -2163,7 +2168,16 @@ def process_video(video_file: Path, config: ProcessingConfig, output_dir: Path) 
     # NORMAL MODE: Full analysis pipeline
     # ==========================================================================
     
-    if not goto_rendering:
+    if plan.get("ranges"):
+        # Exact timestamps need no scene detection, local models or video-ranking API calls.
+        from edit_director import media_info
+        video_duration = float(media_info(video_file)["format"]["duration"])
+        requested_ranges(plan, video_duration)
+        config = update_config_with_auto_lengths(config, video_duration)
+        scene_list, processed_scene_list, sorted_processed_scene_list = [], [], []
+        audio_times, audio_score, video_times, video_score = (np.array([]) for _ in range(4))
+        ai_ranked, analysis_result, scene_categories, ai_enabled = None, None, {}, False
+    elif not goto_rendering:
         logging.info("\nProcess: %s", video_file.name)
         
         # Get video duration FIRST for auto-config (before scene processing)
@@ -2356,6 +2370,15 @@ def process_video(video_file: Path, config: ProcessingConfig, output_dir: Path) 
                 target_output_count=config.scene_limit,
             )
 
+    if plan.get("categories") and not plan.get("ranges"):
+        allowed = set(content_types.get_content_type().semantic_types)
+        categories = set(plan["categories"])
+        if not categories <= allowed:
+            raise ValueError("Editing plan contains categories outside the current video type")
+        ai_ranked = [item for item in (ai_ranked or []) if item[2] in categories]
+        if not ai_ranked:
+            raise ValueError("No analyzed scenes matched the requested categories; broaden the prompt or candidate count")
+
     # --- FINAL SCENE SELECTION ---
     # Extract scenes and their categories from AI ranking
     if ai_ranked:
@@ -2372,6 +2395,8 @@ def process_video(video_file: Path, config: ProcessingConfig, output_dir: Path) 
         
         # First pass: Pick one of each unique category (up to limit)
         for i, (scene, score, category) in enumerate(ai_ranked):
+            if plan.get("selection_instructions"):
+                break  # Fill by preference-aware score below instead of forcing diversity.
             if len(final_scene_list) >= limit:
                 break
             if category not in selected_categories:
@@ -2403,28 +2428,40 @@ def process_video(video_file: Path, config: ProcessingConfig, output_dir: Path) 
             logging.info("AI analysis disabled or no scenes. Using heuristic ranking.")
         final_scene_list = sorted_processed_scene_list[:config.scene_limit]
 
+    # Explicit source timestamps take precedence over AI ranking and duration presets.
+    manual_ranges = requested_ranges(plan, video_duration)
+    if manual_ranges:
+        final_scene_list = [(_SecondsTime(start), _SecondsTime(end)) for start, end in manual_ranges]
+    if plan:
+        import json
+        (output_dir / f"{video_file.stem}.edit-plan.json").write_text(
+            json.dumps({"prompt": os.getenv("EDIT_PROMPT", ""), "plan": plan}, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+
     # Track rendered clips with their detected categories and render metadata for subtitle/TTS processing
     # Format: (clip_path, detected_category, render_meta_dict)
     rendered_clips: List[Tuple[Path, str, Optional[dict]]] = []
 
     if final_scene_list:
         for i, scene in enumerate(final_scene_list):
-            duration = math.floor(scene[1].get_seconds() - scene[0].get_seconds())
+            duration = scene[1].get_seconds() - scene[0].get_seconds()
             # Ensure min <= max for randint (scene might be shorter than min_short_length)
-            effective_max = min(config.max_short_length, duration)
+            effective_max = max(1, min(config.max_short_length, math.floor(duration)))
             effective_min = min(config.min_short_length, effective_max)
             short_length = random.randint(effective_min, effective_max)
 
-            best_start = best_action_window_start(
-                scene,
-                float(short_length),
-                audio_times,
-                audio_score,
-                video_times,
-                video_score,
-            )
+            if manual_ranges:
+                best_start = scene[0].get_seconds()
+                short_length = duration
+            else:
+                short_length = core_duration(plan, min(float(short_length), duration), duration)
+                best_start = best_action_window_start(
+                    scene, float(short_length), audio_times, audio_score, video_times, video_score,
+                )
+                best_start, short_length = expand_window(best_start, short_length, video_duration, plan)
             logging.info(
-                "Selected start %.2f for scene %d with window %ds",
+                "Selected start %.2f for scene %d with window %.2fs",
                 best_start,
                 i,
                 short_length,
@@ -2484,6 +2521,9 @@ def process_video(video_file: Path, config: ProcessingConfig, output_dir: Path) 
 
         start_point = float(random.randint(int(min_start_point), int(max_start_point)))
 
+        adapted_short_length = core_duration(plan, adapted_short_length, video_duration)
+        start_point = min(start_point, max(0, video_duration - adapted_short_length))
+        start_point, adapted_short_length = expand_window(start_point, adapted_short_length, video_duration, plan)
         params = get_render_params(
             video_file,
             start_point,
@@ -2583,9 +2623,13 @@ def process_video(video_file: Path, config: ProcessingConfig, output_dir: Path) 
                                 result.rename(clip_path)
                                 logging.info(f"Story narration added: {clip_path.name}")
                             else:
+                                if plan.get("caption_instructions") or plan.get("subtitle"):
+                                    raise RuntimeError(f"Requested narration/subtitles were not produced: {clip_path.name}")
                                 logging.warning(f"Story narration failed for: {clip_path.name}")
                         except Exception as e:
                             logging.error(f"Error adding story narration to {clip_path.name}: {e}")
+                            if plan.get("caption_instructions") or plan.get("subtitle"):
+                                raise
                 else:
                     logging.warning("Story generation failed, falling back to per-clip subtitles")
                     # Fall through to regular subtitle generation
@@ -2608,10 +2652,17 @@ def process_video(video_file: Path, config: ProcessingConfig, output_dir: Path) 
                         result.rename(clip_path)
                         logging.info(f"Subtitles added: {clip_path.name} ({detected_category} style)")
                     else:
+                        if plan.get("caption_instructions") or plan.get("subtitle"):
+                            raise RuntimeError(f"Requested subtitles were not produced: {clip_path.name}")
                         logging.warning(f"Subtitle generation failed for: {clip_path.name}")
                 except Exception as e:
                     logging.error(f"Error adding subtitles to {clip_path.name}: {e}")
+                    if plan.get("caption_instructions") or plan.get("subtitle"):
+                        raise
     
+    # Apply after subtitles/TTS so speed transforms pictures, speech and captions together.
+    for clip_path, _, _ in rendered_clips:
+        apply_effects(clip_path, plan)
     logging.info(f"Processing complete: {len(rendered_clips)} clips generated")
 
 
@@ -2747,6 +2798,9 @@ def main() -> None:
         logging.error("Output path '%s' is not a directory. Exiting.", output_dir)
         return
     output_dir.mkdir(parents=True, exist_ok=True)
+    plan = prepare_plan()
+    if "clip_count" in plan:
+        config = replace(config, scene_limit=plan["clip_count"])
 
     for video_file in video_files:
         process_video(video_file, config, output_dir)
@@ -2754,3 +2808,4 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
