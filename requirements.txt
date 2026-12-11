@@ -40,3 +40,7 @@ watchdog>=3.0.0
 #
 #   For other versions, see: https://github.com/mjun0812/flash-attention-prebuild-wheels
 #   Or build from source: MAX_JOBS=4 pip install flash-attn --no-build-isolation
+
+
+# Optional browser YouTube source/reference imports
+yt-dlp>=2025.1.15

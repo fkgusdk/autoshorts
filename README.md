@@ -129,3 +129,7 @@ and [Auto-YouTube-Shorts-Maker](https://github.com/Binary-Bytes/Auto-YouTube-Sho
 ### Custom editing prompts
 
 Generate → **나만의 편집 프롬프트** accepts instructions for captions, effects and clip timing. Preview the validated plan before starting. See [사용자 프롬프트 편집 가이드](docs/PROMPT_EDITING.md) for supported effects, examples and limitations.
+
+### Reference-guided editing
+
+Generate → **원본 + 스타일 참고 영상** accepts a source and a separate style reference, each as a file or YouTube link. Analyze the reference, review the supported style settings, then optionally override them with your own prompt. This is reference analysis, not model fine-tuning. See [참고 영상 편집 가이드](docs/REFERENCE_STYLE_EDITING.md).
