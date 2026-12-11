@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import List, Optional, Tuple
 
+from edit_director import director_prompt
 from dotenv import load_dotenv
 
 from content_types import get_content_type
@@ -195,7 +196,7 @@ Return ONLY valid JSON:
     {{"clip_index": 1, "narration": "Segment text for clip 2..."}},
     {{"clip_index": 2, "narration": "Segment text for clip 3..."}}
   ]
-}}{trailer}"""
+}}{trailer}""" + director_prompt("captions")
 
 
 def _generate_story_gemini(
@@ -486,3 +487,4 @@ def _generate_story_openai(
     except Exception as e:
         logging.error(f"OpenAI story generation failed: {e}")
         return []
+

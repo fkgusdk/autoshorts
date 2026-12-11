@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import List, Optional, Protocol
 
+from edit_director import director_prompt
 from dotenv import load_dotenv
 
 from content_types import (
@@ -109,7 +110,7 @@ CATEGORIES:
 Respond with ONLY valid JSON (score each category 0.0-1.0):
 {{{category_json_skeleton(content_type)}, "best_category": "{baseline}", "reason": "Why this clip fits the selected category"}}
 
-{honesty}"""
+{honesty}""" + director_prompt("selection")
 
 
 def build_deep_analysis_prompt(content_type: ContentType, target_count: int) -> str:
@@ -151,7 +152,7 @@ JSON FORMAT:
         {example_b}
     ]
 }}
-"""
+""" + director_prompt("selection")
 
 
 @dataclass
@@ -1359,7 +1360,7 @@ Respond with ONLY valid JSON object:
 }}
 
 The "style" field should be one of: "action", "humor", "tension", "emphasis", "normal"
-"""
+""" + director_prompt("captions")
 
 
 def _generate_captions_gemini(
@@ -2205,3 +2206,4 @@ def enhance_captions_with_ai(
             enhanced.append(caption)
     
     return enhanced
+
