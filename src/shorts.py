@@ -2677,7 +2677,7 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
         "-i",
         dest="input",
         type=Path,
-        default=Path("gameplay"),
+        default=Path(os.getenv("EDIT_SOURCE_PATH") or "gameplay"),
         help="Video file or directory to process (default: gameplay).",
     )
     parser.add_argument(

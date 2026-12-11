@@ -39,6 +39,12 @@ class ProcessManager:
         venv_python = Path.cwd() / ".venv" / "bin" / "python"
         python_exe = str(venv_python) if venv_python.exists() else "python"
         command = [python_exe, "run.py"]
+        if env.get("EDIT_SOURCE_PATH", "").strip():
+            from media_inputs import owned_media_path
+            command += ["--input", str(owned_media_path(env["EDIT_SOURCE_PATH"], "source"))]
+        if env.get("EDIT_REFERENCE_PATH", "").strip():
+            from style_reference import reference_profile
+            reference_profile(env)  # Fail before spawning a job with a stale reference.
         self._process = subprocess.Popen(
             command,
             cwd=Path.cwd(),
@@ -75,3 +81,4 @@ class ProcessManager:
         tail = self._log_buffer[-tail_lines:]
         pid = self._process.pid if self._process else -1
         return ProcessStatus(pid=pid, running=running, exit_code=exit_code, tail=tail)
+

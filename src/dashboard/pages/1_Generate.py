@@ -48,6 +48,9 @@ def render() -> None:
     """, unsafe_allow_html=True)
 
     values, extras = load_env_values()
+    from dashboard.components.reference_inputs import render_reference_inputs
+    reference_ready = render_reference_inputs(values, extras)
+    st.divider()
 
     # Two-column layout
     col_left, col_right = st.columns([1, 1])
@@ -342,7 +345,7 @@ def render() -> None:
     control_cols = st.columns([1, 1, 2])
     
     with control_cols[0]:
-        start_disabled = status.running
+        start_disabled = status.running or not reference_ready
         if st.button(
             "▶️ Start Processing",
             type="primary",
@@ -350,13 +353,17 @@ def render() -> None:
             disabled=start_disabled
         ):
             save_env_values(values, extras)
-            manager.start(env=build_process_env(values, extras, os.environ))
-            push_job_history({
-                "started_at": datetime.now().isoformat(timespec="seconds"),
-                "video": str(st.session_state.get("selected_gameplay") or "All queued videos"),
-                "status": "running",
-            })
-            st.rerun()
+            try:
+                manager.start(env=build_process_env(values, extras, os.environ))
+            except (ValueError, OSError) as exc:
+                st.error(f"시작할 수 없습니다: {exc}")
+            else:
+                push_job_history({
+                    "started_at": datetime.now().isoformat(timespec="seconds"),
+                    "video": extras.get("EDIT_SOURCE_PATH") or str(st.session_state.get("selected_gameplay") or "All queued videos"),
+                    "status": "running",
+                })
+                st.rerun()
     
     with control_cols[1]:
         stop_disabled = not status.running
