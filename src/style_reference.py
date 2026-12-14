@@ -36,16 +36,57 @@ def profile_key(path: Path, env) -> str:
     return hashlib.sha256(f"{PROFILE_VERSION}:{content_hash(path)}:{provider}:{model}".encode()).hexdigest()
 
 
+def _description(value, key: str, limit: int = 2000) -> tuple[str, bool]:
+    """Normalize descriptive JSON only. Executable editing settings still require strict validation."""
+    def flatten(item, depth=0):
+        if depth > 4:
+            raise ValueError(f"Reference description is nested too deeply: {key}")
+        if item is None:
+            return ""
+        if isinstance(item, str):
+            return item.strip()
+        if isinstance(item, (bool, int, float)):
+            return json.dumps(item, allow_nan=False)
+        if isinstance(item, list):
+            if len(item) > 30:
+                raise ValueError(f"Too many reference description items: {key}")
+            return "\n".join(text for child in item if (text := flatten(child, depth + 1)))
+        if isinstance(item, dict):
+            if len(item) > 30 or any(not isinstance(k, str) for k in item):
+                raise ValueError(f"Invalid reference description object: {key}")
+            return "\n".join(f"{name}: {flatten(child, depth + 1)}" for name, child in item.items())
+        raise ValueError(f"Invalid reference description: {key}")
+    text = flatten(value)
+    truncated = len(text) > limit
+    return (text[:limit - 1] + "…" if truncated else text), truncated
+
+
+def _description_list(value, key: str) -> tuple[list[str], bool]:
+    if value is None:
+        return [], False
+    items = value if isinstance(value, list) else [value]
+    if len(items) > 30:
+        raise ValueError(f"Too many reference {key}")
+    output, truncated = [], False
+    for item in items:
+        text, cut = _description(item, key, 1000)
+        truncated |= cut
+        if text:
+            output.append(text)
+    return output, truncated
+
+
 def validate_profile(data: dict) -> dict:
     if not isinstance(data, dict) or set(data) - {
         "summary", "caption_style", "pacing", "effects", "suggested_plan", "unsupported", "limitations"
     }:
         raise ValueError("Invalid reference profile fields")
     out = {}
+    shortened = []
     for key in ("summary", "caption_style", "pacing", "effects"):
-        text = data.get(key, "")
-        if not isinstance(text, str) or len(text) > 2000:
-            raise ValueError(f"Invalid reference description: {key}")
+        text, cut = _description(data.get(key, ""), key)
+        if cut:
+            shortened.append(key)
         out[key] = text
     suggested = data.get("suggested_plan", {})
     if not isinstance(suggested, dict) or set(suggested) - STYLE_KEYS:
@@ -53,12 +94,14 @@ def validate_profile(data: dict) -> dict:
     checked = validate_plan(suggested)
     out["suggested_plan"] = {k: checked[k] for k in suggested if k in checked}
     for key in ("unsupported", "limitations"):
-        values = data.get(key, [])
-        if not isinstance(values, list) or len(values) > 30 or any(
-            not isinstance(v, str) or len(v) > 1000 for v in values
-        ):
-            raise ValueError(f"Invalid reference {key}")
-        out[key] = list(values)
+        values, cut = _description_list(data.get(key), key)
+        if cut:
+            shortened.append(key)
+        out[key] = values
+    if shortened:
+        out["limitations"] = out["limitations"][:29] + [
+            "긴 설명의 앞부분만 표시합니다: " + ", ".join(shortened)
+        ]
     out["unsupported"] = list(dict.fromkeys(out["unsupported"] + checked.get("unsupported", [])))[:30]
     if not any(out[k] for k in ("summary", "caption_style", "pacing", "effects")):
         raise ValueError("Reference analysis returned no observations")
@@ -139,9 +182,13 @@ def observe_reference(path: Path, work: Path):
 
 def analysis_prompt(observations: dict) -> str:
     return """Analyze ONLY the editing STYLE of this reference video, not its story or subject.
-Return one JSON object with summary, caption_style, pacing, effects (short Korean descriptions),
+Return one JSON object with summary, caption_style, pacing, effects (short Korean STRING descriptions),
 suggested_plan (supported settings only), unsupported (array of Korean explanations),
 limitations (array of uncertainty notes). All descriptions must be grounded in visible evidence.
+summary, caption_style, pacing and effects MUST each be a string, not arrays or objects.
+Use strings under 1500 characters; unsupported/limitations must be arrays of short strings.
+Shape: {"summary":"...","caption_style":"...","pacing":"...","effects":"...",
+"suggested_plan":{},"unsupported":[],"limitations":[]}
 Do not quote/reference-copy subtitle sentences, jokes, names, logos or music into the new footage.
 Never output source ranges, clip_count, categories or source selection instructions.
 SUPPORTED suggested_plan fields:
@@ -206,6 +253,8 @@ def analyze_reference(path: Path, env=None) -> dict:
                         client.files.delete(name=uploaded.name)
                     except Exception:
                         logging.warning("Could not delete the temporary Gemini reference upload")
+    # Keep the response for diagnosing schema failures without another paid analysis call.
+    path.with_suffix(".style-response.json").write_text(raw, encoding="utf-8")
     profile = validate_profile(json.loads(raw))
     if provider == "openai":
         profile["limitations"].append("OpenAI: 최대 12장의 정지 프레임과 간이 컷 통계만 분석합니다. 음성·정확한 애니메이션 타이밍은 분석하지 않습니다.")

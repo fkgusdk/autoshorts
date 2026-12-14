@@ -64,6 +64,60 @@ def test_reference_cannot_supply_source_timestamps_or_categories():
             ref.validate_profile(data)
 
 
+@pytest.mark.parametrize("effects,expected", [
+    ("고정 줌", "고정 줌"),
+    (["고정 줌", "페이드"], "고정 줌\n페이드"),
+    ({"zoom": "느린 확대", "fade": "끝부분"}, "zoom: 느린 확대\nfade: 끝부분"),
+    ([{"type": "zoom", "time": 1.5}], "type: zoom\ntime: 1.5"),
+    (None, ""),
+])
+def test_description_response_shapes_normalized(effects, expected):
+    data = profile()
+    data["effects"] = effects
+    checked = ref.validate_profile(data)
+    assert checked["effects"] == expected
+    assert checked["suggested_plan"]["zoom"] == 1.1
+    assert ref.validate_profile(checked) == checked
+
+
+def test_long_descriptions_are_limited_with_visible_notice():
+    data = profile()
+    data["effects"] = "가" * 3000
+    checked = ref.validate_profile(data)
+    assert len(checked["effects"]) == 2000
+    assert checked["effects"].endswith("…")
+    assert any("effects" in x and "앞부분" in x for x in checked["limitations"])
+    assert ref.validate_profile(checked) == checked
+
+
+def test_string_and_object_warning_lists_are_normalized():
+    data = profile()
+    data["unsupported"] = "이벤트별 줌"
+    data["limitations"] = [{"sampling": "프레임 샘플만 사용"}, None]
+    checked = ref.validate_profile(data)
+    assert checked["unsupported"] == ["이벤트별 줌"]
+    assert checked["limitations"] == ["sampling: 프레임 샘플만 사용"]
+
+
+def test_description_normalization_does_not_allow_executable_settings():
+    data = profile()
+    data["effects"] = ["정상 설명"]
+    data["suggested_plan"]["command"] = "do not execute"
+    with pytest.raises(ValueError):
+        ref.validate_profile(data)
+    data["suggested_plan"].pop("command")
+    data["suggested_plan"]["zoom"] = "1.1"
+    with pytest.raises(ValueError):
+        ref.validate_profile(data)
+
+
+def test_pathologically_nested_descriptions_rejected():
+    data = profile()
+    data["effects"] = [[[[[["too deep"]]]]]]
+    with pytest.raises(ValueError, match="deeply"):
+        ref.validate_profile(data)
+
+
 def test_user_overrides_reference(tmp_path, monkeypatch):
     env, _ = reference_env(tmp_path, monkeypatch)
     model = MagicMock()
@@ -234,7 +288,9 @@ def test_vision_payload_and_sampling_limit(tmp_path, monkeypatch):
     frame.write_bytes(b"reference jpeg bytes")
     monkeypatch.setattr(ref, "observe_reference", lambda *a: ({"analyzed_seconds": 2}, [(0, frame)]))
     model = MagicMock()
-    model.OpenAI.return_value.chat.completions.create.return_value.choices[0].message.content = json.dumps(profile())
+    response = profile()
+    response["effects"] = [{"type": "zoom", "description": "고정 확대"}]
+    model.OpenAI.return_value.chat.completions.create.return_value.choices[0].message.content = json.dumps(response)
     monkeypatch.setitem(sys.modules, "openai", model)
     result = ref.analyze_reference(path, env)
     request = model.OpenAI.return_value.chat.completions.create.call_args.kwargs
@@ -244,6 +300,8 @@ def test_vision_payload_and_sampling_limit(tmp_path, monkeypatch):
     assert "NOT audio" in content[0]["text"]
     assert any("정지 프레임" in x for x in result["profile"]["limitations"])
     assert path.with_suffix(".style.json").exists()
+    assert "고정 확대" in result["profile"]["effects"]
+    assert json.loads(path.with_suffix(".style-response.json").read_text())["effects"] == response["effects"]
 
 
 @pytest.mark.parametrize("success", [True, False])
