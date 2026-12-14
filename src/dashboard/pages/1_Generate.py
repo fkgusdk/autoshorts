@@ -217,6 +217,8 @@ def render() -> None:
             )
     
     with col_right:
+        if extras.get("EDIT_REFERENCE_PATH", "").strip():
+            st.info("참고 스타일 편집이 활성화됐습니다. 아래 콘텐츠·자막 프리셋과 TTS 설정은 참고 없는 기존 생성 경로용입니다. 클립 수 상한(SCENE_LIMIT)과 AI 제공자 설정은 사용합니다.")
         content_type = render_content_type_picker(values, extras)
         st.divider()
         current_caption = render_caption_style_picker(content_type, values, extras)

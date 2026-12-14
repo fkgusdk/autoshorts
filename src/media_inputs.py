@@ -82,6 +82,17 @@ def run_logged(command: list[str], log_path: Path, timeout: int) -> None:
                 process.kill()
             process.wait()
             raise RuntimeError("Media import timed out; try a shorter video") from None
+        except BaseException:
+            if process.poll() is None:
+                if os.name == "posix":
+                    try:
+                        os.killpg(process.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                else:
+                    process.kill()
+                process.wait()
+            raise
     if code:
         with log_path.open("rb") as log:
             log.seek(max(0, log_path.stat().st_size - 1800))

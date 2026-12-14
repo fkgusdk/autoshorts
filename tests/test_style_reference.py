@@ -170,6 +170,21 @@ def test_reference_cannot_point_to_source(tmp_path, monkeypatch):
         ref.reference_profile({"EDIT_REFERENCE_PATH": str(path), "AI_PROVIDER": "openai"})
 
 
+def test_interrupted_media_job_stops_its_encoder_process_group(tmp_path, monkeypatch):
+    process = MagicMock()
+    process.wait.side_effect = [KeyboardInterrupt(), 0]
+    process.poll.return_value = None
+    monkeypatch.setattr(media.subprocess, "Popen", lambda *a, **k: process)
+    kill = MagicMock()
+    monkeypatch.setattr(media.os, "killpg", kill)
+    with pytest.raises(KeyboardInterrupt):
+        media.run_logged(["ffmpeg"], tmp_path / "job.log", 30)
+    if media.os.name == "posix":
+        kill.assert_called_once_with(process.pid, media.signal.SIGKILL)
+    else:
+        process.kill.assert_called_once()
+
+
 def test_upload_limit_cleans_temporary_files(tmp_path, monkeypatch):
     monkeypatch.setitem(media.MAX_BYTES, "reference", 3)
     upload = io.BytesIO(b"too big")
@@ -209,7 +224,7 @@ def test_real_reference_observations(real_video, tmp_path):
     work.mkdir()
     observations, frames = ref.observe_reference(real_video, work)
     assert observations["has_audio"] and observations["analyzed_seconds"] < 2.2
-    assert 3 <= len(frames) <= 12
+    assert 3 <= len(frames) <= 36
     assert all(path.exists() and path.stat().st_size for _, path in frames)
     assert frames[0][0] == 0 and frames[-1][0] < observations["analyzed_seconds"]
 
@@ -361,9 +376,10 @@ def test_reference_ui_flow(tmp_path, monkeypatch):
     at.button(key="analyze_reference_style").click().run()
     assert not at.exception
     assert "EDIT_REFERENCE_PROFILE_JSON" in config.load_env_values()[1]
-    at.button(key="analyze_edit_prompt").click().run()
+    at.text_area(key="edit_prompt_text").set_value("한국어 반응 자막, 줌 줄이기").run()
     assert not at.exception
-    assert json.loads(config.load_env_values()[1]["EDIT_PLAN_JSON"])["zoom"] == 1.1
+    assert config.load_env_values()[1]["EDIT_PROMPT"] == "한국어 반응 자막, 줌 줄이기"
+    assert not any(button.key == "analyze_edit_prompt" for button in at.button)
     at.button(key="clear_reference").click().run()
     assert not at.exception
     assert config.load_env_values()[1]["EDIT_REFERENCE_PATH"] == ""

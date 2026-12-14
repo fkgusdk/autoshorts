@@ -28,7 +28,7 @@ def update_inputs(values, extras, updates):
 def render_reference_inputs(values, extras):
     st.markdown("### 🎞️ 원본 + 스타일 참고 영상")
     st.caption(
-        "원본의 내용으로 새 영상을 만들고, 참고 영상의 편집 특징만 적용합니다. 모델을 재학습하지 않습니다. "
+        "참고 영상의 편집 문법·자막 역할·상황과의 관계를 분석해 새 원본에 맞춰 편집합니다. 기존 자막 프리셋보다 참고 스타일이 우선합니다. 모델을 재학습하지 않습니다. "
         "링크는 YouTube 단일 영상을 지원합니다. 참고 영상은 앞 최대 60초를 사용합니다."
     )
     for col, role, label in zip(st.columns(2), ("source", "reference"), ("① 편집할 원본", "② 따라 할 스타일 참고 영상")):
@@ -76,10 +76,10 @@ def render_reference_inputs(values, extras):
     reference = extras.get("EDIT_REFERENCE_PATH", "").strip()
     if not reference:
         return True
-    st.caption("참고 스타일 분석 시 설정한 AI 서비스에 참고 영상(Gemini) 또는 최대 12장의 프레임(OpenAI)을 전송합니다. 원본 내용·대사·음악은 스타일 자료로 복사하지 않습니다.")
+    st.caption("분석 시 Gemini에는 영상·음성을, OpenAI에는 최대 36장의 참고 프레임과 가능한 경우 음성 전사를 전송합니다. 생성 시 원본도 분석하며 OpenAI는 개요 최대 48장, 클립별 최대 48장과 음성 전사 API를 사용합니다. 참고의 문장·음악을 새 영상에 복사하지 않습니다.")
     if st.button("참고 스타일 분석", key="analyze_reference_style"):
         try:
-            with st.spinner("참고 영상의 자막·화면 구성·편집 리듬을 분석합니다…"):
+            with st.spinner("참고 영상의 편집 문법·자막 역할·상황과의 관계를 분석합니다…"):
                 env = build_process_env(values, extras, os.environ)
                 result = analyze_reference(Path(reference), env)
             update_inputs(values, extras, {
@@ -107,5 +107,5 @@ def render_reference_inputs(values, extras):
     except ValueError as exc:
         st.error(str(exc))
         return False
-    st.info("선택한 원본 한 개에 참고 스타일을 적용합니다. 아래 추가 프롬프트가 참고 스타일보다 우선합니다.")
+    st.info("참고 스타일 → 원본 장면 선택 → 장면별 컷·줌·정지·자막 타임라인 → 렌더링 순서로 처리합니다. 기존 자막 템플릿·AI 내레이션 설정은 이 경로에 사용하지 않으며, 추가 요청이 있으면 해당 부분을 우선합니다. 완료 후 Browse에서 영상을 재생할 수 있습니다.")
     return True

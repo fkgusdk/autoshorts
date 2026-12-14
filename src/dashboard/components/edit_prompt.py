@@ -10,6 +10,21 @@ from dashboard.utils.process import build_process_env
 
 def render_edit_prompt(values, extras):
     st.markdown("### ✍️ 나만의 편집 프롬프트")
+    if extras.get("EDIT_REFERENCE_PATH", "").strip():
+        st.caption("기본: 참고 영상의 편집 문법과 자막·상황의 관계를 분석하고, 새 원본에 맞춰 클립을 만듭니다. 기존 자막 프리셋보다 참고 스타일을 우선합니다.")
+        def save_reference_prompt():
+            extras["EDIT_PROMPT"] = st.session_state.edit_prompt_text
+            for key in ("EDIT_PLAN_JSON", "EDIT_PLAN_FOR"):
+                extras.pop(key, None)
+                values.pop(key, None)
+            save_env_values(values, extras)
+        st.text_area(
+            "참고 스타일에 추가할 요청 (선택)", value=extras.get("EDIT_PROMPT", ""),
+            key="edit_prompt_text", height=150, max_chars=6000, on_change=save_reference_prompt,
+            help="비워 두면 참고 스타일을 따릅니다. 예: 한국어 자막, 대사는 번역하고 반응 자막은 짧게. 줌은 줄여 주세요.",
+        )
+        st.info("Start Processing을 누르면 원본 장면을 보고 컷·줌·정지·자막 타임라인을 만듭니다. 추가 요청이 있으면 해당 부분만 참고 스타일보다 우선합니다. 기존 프롬프트 옵션으로 먼저 축소하지 않습니다.")
+        return
     st.caption(
         "예: 클러치 장면 위주로 20초씩. 자막은 한국어로 짧게, 노란색 하단. "
         "1.2배속, 전체 화면 1.1배 줌, 끝에 0.3초 페이드아웃."

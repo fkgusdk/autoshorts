@@ -2090,6 +2090,11 @@ def rank_scenes_with_ai(
 def process_video(video_file: Path, config: ProcessingConfig, output_dir: Path) -> None:
     """Process a single video file and generate short clips."""
 
+    if os.getenv("EDIT_REFERENCE_PATH", "").strip():
+        from reference_editor import edit_source
+        edit_source(video_file, output_dir)
+        return
+
     plan = current_plan()
     if plan and _is_debug_skip_analysis():
         raise ValueError("Disable DEBUG_SKIP_ANALYSIS when using an editing prompt; cached clips may have different edits")
@@ -2798,6 +2803,12 @@ def main() -> None:
         logging.error("Output path '%s' is not a directory. Exiting.", output_dir)
         return
     output_dir.mkdir(parents=True, exist_ok=True)
+    if os.getenv("EDIT_REFERENCE_PATH", "").strip():
+        from reference_editor import edit_source
+        if len(video_files) != 1:
+            raise ValueError("Register one source video for reference-first editing")
+        edit_source(video_files[0], output_dir)
+        return
     plan = prepare_plan()
     if "clip_count" in plan:
         config = replace(config, scene_limit=plan["clip_count"])
