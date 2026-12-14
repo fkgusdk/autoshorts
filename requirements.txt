@@ -43,4 +43,4 @@ watchdog>=3.0.0
 
 
 # Optional browser YouTube source/reference imports
-yt-dlp>=2025.1.15
+yt-dlp[default]>=2025.1.15

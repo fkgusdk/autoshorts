@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import signal
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -148,6 +149,7 @@ def import_youtube(value: str, role: str, root: Path | None = None) -> Path:
     root = Path.cwd() if root is None else root
     folder = media_folder(role, root)
     url = youtube_url(value)
+    runtime_args = youtube_runtime_args()
     key = hashlib.sha256(url.encode()).hexdigest()[:20]
     with tempfile.TemporaryDirectory(prefix=".download-", dir=folder) as working:
         work = Path(working)
@@ -155,10 +157,45 @@ def import_youtube(value: str, role: str, root: Path | None = None) -> Path:
                "--socket-timeout", "15", "--retries", "2", "--fragment-retries", "2",
                "--concurrent-fragments", "1", "--match-filters", "!is_live",
                "--max-filesize", str(MAX_BYTES[role]),
-               "-f", "best[ext=mp4][height<=720]/best[height<=720]",
+               "-f", "bv[height<=720]+ba/b[height<=720]",
+               "--merge-output-format", "mkv",
+               *runtime_args,
                "-o", str(work / "incoming.%(ext)s"), "--", url]
         run_logged(cmd, folder / f"{role}_{key}.download.log", 1800)
         candidates = [p for p in work.iterdir() if p.suffix.lower() in VIDEO_SUFFIXES]
         if len(candidates) != 1 or candidates[0].stat().st_size > MAX_BYTES[role]:
             raise ValueError("No single video was downloaded within the size limit")
         return normalize_media(candidates[0], role, folder)
+
+
+def youtube_runtime_args() -> list[str]:
+    """Find a supported runtime even if a service did not inherit the interactive shell PATH."""
+    configured = os.getenv("YTDLP_JS_RUNTIME", "").strip()
+    candidates = []
+    if configured:
+        name, separator, path = configured.partition(":")
+        if name not in {"deno", "node"}:
+            raise ValueError("YTDLP_JS_RUNTIME must be deno[:path] or node[:path]")
+        candidates.append((name, path if separator else shutil.which(name)))
+    else:
+        candidates = [
+            ("deno", shutil.which("deno")),
+            ("deno", str(Path.home() / ".deno" / "bin" / "deno")),
+            ("node", shutil.which("node")),
+        ]
+    for name, executable in candidates:
+        if not executable or not os.path.isfile(executable) or not os.access(executable, os.X_OK):
+            continue
+        try:
+            result = subprocess.run([executable, "--version"], capture_output=True, text=True, timeout=5)
+            version = re.search(r"(?:deno\s+|v)(\d+)\.(\d+)\.(\d+)", result.stdout)
+            minimum = (2, 3, 0) if name == "deno" else (22, 0, 0)
+            if result.returncode == 0 and version and tuple(map(int, version.groups())) >= minimum:
+                return ["--js-runtimes", f"{name}:{executable}"]
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+    raise RuntimeError(
+        "YouTube 다운로드에 Deno 2.3 이상 또는 Node.js 22 이상이 필요합니다. "
+        "Deno 설치 후 .venv/bin/python -m pip install -U 'yt-dlp[default]'를 실행하세요. "
+        "설치 위치가 다르면 YTDLP_JS_RUNTIME=deno:/절대경로/deno를 설정하세요."
+    )

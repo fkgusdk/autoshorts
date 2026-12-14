@@ -182,6 +182,7 @@ def test_downloader_is_bounded_and_uses_only_canonical_single_url(tmp_path, monk
         assert path.read_bytes() == b"download"
         return folder / "normalized.mp4"
     monkeypatch.setattr(media, "run_logged", download)
+    monkeypatch.setattr(media, "youtube_runtime_args", lambda: ["--js-runtimes", "deno:/test/deno"])
     monkeypatch.setattr(media, "normalize_media", normalize)
     media.import_youtube("https://youtu.be/abcdefghijk?list=not-used", "reference", tmp_path)
     cmd = calls[0]
@@ -189,6 +190,42 @@ def test_downloader_is_bounded_and_uses_only_canonical_single_url(tmp_path, monk
     assert cmd[-1] == "https://www.youtube.com/watch?v=abcdefghijk"
     assert "list=" not in cmd[-1]
     assert "--match-filters" in cmd
+    assert cmd[cmd.index("-f") + 1] == "bv[height<=720]+ba/b[height<=720]"
+    assert cmd[cmd.index("--merge-output-format") + 1] == "mkv"
+    assert cmd[cmd.index("--js-runtimes") + 1] == "deno:/test/deno"
+
+
+def test_runtime_found_in_home_even_when_path_is_missing(tmp_path, monkeypatch):
+    monkeypatch.setattr(media.Path, "home", classmethod(lambda cls: tmp_path))
+    monkeypatch.delenv("YTDLP_JS_RUNTIME", raising=False)
+    monkeypatch.setattr(media.shutil, "which", lambda _: None)
+    executable = tmp_path / ".deno/bin/deno"
+    executable.parent.mkdir(parents=True)
+    executable.write_text("#!/bin/sh\necho 'deno 2.3.1 (stable)'\n")
+    executable.chmod(0o755)
+    assert media.youtube_runtime_args() == ["--js-runtimes", f"deno:{executable}"]
+
+
+@pytest.mark.parametrize("version,accepted", [("v18.20.0", False), ("v22.0.0", True), ("v24.1.0", True)])
+def test_node_version_checked(tmp_path, monkeypatch, version, accepted):
+    executable = tmp_path / "node"
+    executable.write_text(f"#!/bin/sh\necho '{version}'\n")
+    executable.chmod(0o755)
+    monkeypatch.setenv("YTDLP_JS_RUNTIME", f"node:{executable}")
+    if accepted:
+        assert media.youtube_runtime_args() == ["--js-runtimes", f"node:{executable}"]
+    else:
+        with pytest.raises(RuntimeError, match="Deno"):
+            media.youtube_runtime_args()
+
+
+def test_missing_runtime_has_actionable_error_and_no_download(tmp_path, monkeypatch):
+    monkeypatch.setenv("YTDLP_JS_RUNTIME", "deno:/missing/deno")
+    downloader = MagicMock()
+    monkeypatch.setattr(media, "run_logged", downloader)
+    with pytest.raises(RuntimeError, match="yt-dlp\\[default\\]"):
+        media.import_youtube("https://youtu.be/abcdefghijk", "reference", tmp_path)
+    assert not downloader.called
 
 
 def test_vision_payload_and_sampling_limit(tmp_path, monkeypatch):

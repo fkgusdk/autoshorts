@@ -59,7 +59,12 @@
 - EDIT_SOURCE_PATH와 EDIT_REFERENCE_*는 대시보드가 .env에 저장합니다. 참고 분석 전에 시작할 수 없도록 막으며 파일 변경 시 오래된 프로필을 거부합니다.
 - 파일 등록 뒤 업로드 위젯을 초기화해 큰 업로드를 화면에서 계속 보관하는 부담을 줄입니다. 미리보기는 선택했을 때만 엽니다.
 
-YouTube 입력을 쓰려면 기존 가상환경에서 `python -m pip install yt-dlp`가 필요합니다.
+YouTube 입력을 쓰려면 기존 가상환경에서 `python -m pip install -U "yt-dlp[default]"`와
+Deno 2.3 이상 또는 Node.js 22 이상의 설치가 필요합니다. Python 3.10 사용 중 표시되는
+지원 중단 예정 경고는 다운로드 오류 자체와 구분해야 합니다.
+Deno는 PATH와 ~/.deno/bin/deno에서 찾으며, Node는 PATH에서 찾고 최소 버전을 확인합니다.
+다른 설치 경로는 YTDLP_JS_RUNTIME=deno:/절대경로/deno 또는 node:/절대경로/node로 지정합니다.
+영상·음성이 분리된 YouTube 포맷도 받아 MKV로 합친 뒤 H.264/AAC MP4로 준비합니다.
 다운로드가 플랫폼 인증/접근 제한으로 실패하면 오류를 표시합니다. 같은 영상 파일 업로드를 사용할 수 있습니다.
 
 ## 검증
