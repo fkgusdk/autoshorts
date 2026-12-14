@@ -29,3 +29,7 @@ demo/
 assets/*.wav
 assets/*.png
 graphify-out/
+
+
+# Uploaded reference media and analysis profiles
+style_references/

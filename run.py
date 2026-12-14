@@ -12,7 +12,16 @@ import gc
 # Add src to path for imports
 sys.path.insert(0, str(Path(__file__).parent / "src"))
 
-from shorts import main
+def main():
+    # Reference jobs use their own event timeline, without importing local GPU/ML models.
+    import os
+    from dotenv import load_dotenv
+    load_dotenv(interpolate=False)
+    if os.getenv("EDIT_REFERENCE_PATH", "").strip():
+        from reference_editor import main as entry
+    else:
+        from shorts import main as entry
+    entry()
 
 
 def _cleanup_models():
@@ -21,16 +30,16 @@ def _cleanup_models():
 
     # Try clearing Qwen TTS singleton if present
     try:
-        from tts_generator import QwenTTS
-        QwenTTS.clear_instance()
-        logging.info("Cleared QwenTTS instance")
+        if "tts_generator" in sys.modules:
+            sys.modules["tts_generator"].QwenTTS.clear_instance()
+            logging.info("Cleared QwenTTS instance")
     except Exception as e:
         logging.debug(f"No QwenTTS to clear or clear failed: {e}")
 
     # Try to free torch CUDA memory if torch is available
     try:
-        import torch
-        if torch.cuda.is_available():
+        torch = sys.modules.get("torch")
+        if torch is not None and torch.cuda.is_available():
             torch.cuda.empty_cache()
             logging.info("Emptied torch.cuda cache")
     except Exception as e:
@@ -65,3 +74,4 @@ if __name__ == "__main__":
     finally:
         # Ensure cleanup on normal exit as well
         _cleanup_models()
+

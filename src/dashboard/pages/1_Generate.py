@@ -48,6 +48,9 @@ def render() -> None:
     """, unsafe_allow_html=True)
 
     values, extras = load_env_values()
+    from dashboard.components.reference_inputs import render_reference_inputs
+    reference_ready = render_reference_inputs(values, extras)
+    st.divider()
 
     # Two-column layout
     col_left, col_right = st.columns([1, 1])
@@ -214,6 +217,8 @@ def render() -> None:
             )
     
     with col_right:
+        if extras.get("EDIT_REFERENCE_PATH", "").strip():
+            st.info("참고 스타일 편집이 활성화됐습니다. 아래 콘텐츠·자막 프리셋과 TTS 설정은 참고 없는 기존 생성 경로용입니다. 클립 수 상한(SCENE_LIMIT)과 AI 제공자 설정은 사용합니다.")
         content_type = render_content_type_picker(values, extras)
         st.divider()
         current_caption = render_caption_style_picker(content_type, values, extras)
@@ -342,7 +347,7 @@ def render() -> None:
     control_cols = st.columns([1, 1, 2])
     
     with control_cols[0]:
-        start_disabled = status.running
+        start_disabled = status.running or not reference_ready
         if st.button(
             "▶️ Start Processing",
             type="primary",
@@ -350,13 +355,17 @@ def render() -> None:
             disabled=start_disabled
         ):
             save_env_values(values, extras)
-            manager.start(env=build_process_env(values, extras, os.environ))
-            push_job_history({
-                "started_at": datetime.now().isoformat(timespec="seconds"),
-                "video": str(st.session_state.get("selected_gameplay") or "All queued videos"),
-                "status": "running",
-            })
-            st.rerun()
+            try:
+                manager.start(env=build_process_env(values, extras, os.environ))
+            except (ValueError, OSError) as exc:
+                st.error(f"시작할 수 없습니다: {exc}")
+            else:
+                push_job_history({
+                    "started_at": datetime.now().isoformat(timespec="seconds"),
+                    "video": extras.get("EDIT_SOURCE_PATH") or str(st.session_state.get("selected_gameplay") or "All queued videos"),
+                    "status": "running",
+                })
+                st.rerun()
     
     with control_cols[1]:
         stop_disabled = not status.running

@@ -23,6 +23,41 @@ def prompt_digest(prompt: str) -> str:
     return hashlib.sha256(prompt.strip().encode("utf-8")).hexdigest()
 
 
+def plan_digest(prompt: str, env=None) -> str:
+    from style_reference import reference_signature
+    env = os.environ if env is None else env
+    signature = reference_signature(env)
+    source = env.get("EDIT_SOURCE_PATH", "").strip()
+    if not signature and not source:
+        return prompt_digest(prompt)
+    return prompt_digest(prompt + "\nREFERENCE:\n" + signature + "\nSOURCE:\n" + source)
+
+
+def merge_reference_plan(base: dict, overrides: dict) -> dict:
+    """Explicit user edits override observed style defaults; source timestamps never come from a reference."""
+    if not isinstance(overrides, dict):
+        raise ValueError("Editing overrides must be an object")
+    result = {**base, **overrides}
+    if "subtitle" in overrides:
+        custom = overrides["subtitle"]
+        if not isinstance(custom, dict):
+            raise ValueError("Subtitle overrides must be an object")
+        style = dict(base.get("subtitle", {}))
+        if set(custom) == {"template"}:
+            style = {}  # User explicitly selected animation instead of reference static styling.
+        elif set(custom) - {"template"}:
+            style.pop("template", None)
+        result["subtitle"] = {**style, **custom}
+    if not all(isinstance(x, list) for x in (base.get("unsupported", []), overrides.get("unsupported", []))):
+        raise ValueError("Unsupported requests must be a list")
+    warnings = base.get("unsupported", []) + overrides.get("unsupported", [])
+    # Validate before deduplicating, so malformed model responses raise a useful error.
+    result["unsupported"] = warnings
+    result = validate_plan(result)
+    result["unsupported"] = list(dict.fromkeys(result["unsupported"]))
+    return result
+
+
 def _number(value, name, low, high):
     if isinstance(value, bool) or not isinstance(value, (float, int)):
         raise ValueError(f"{name}: expected a number")
@@ -95,8 +130,10 @@ def compile_prompt(prompt: str, env=None) -> dict:
     """One text-only API call, using the already configured provider and model."""
     env = os.environ if env is None else env
     prompt = prompt.strip()
+    from style_reference import reference_defaults
+    base = reference_defaults(env)
     if not prompt:
-        return {}
+        return validate_plan(base) if base else {}
     if len(prompt) > 6000:
         raise ValueError("Editing instructions must be at most 6000 characters")
     instruction = """Convert the editor's request to a JSON editing plan. Return ONE JSON object, no markdown.
@@ -127,6 +164,12 @@ EDITOR REQUEST:
     instruction += ("\nAllowed selection categories: " + json.dumps(categories)
                     + ". Optional categories: array of these exact names ONLY if the request explicitly limits clip types."
                     + " For example clutch-only means categories=[\"clutch\"] for gaming. Otherwise omit categories.")
+    if base:
+        instruction += ("\nREFERENCE STYLE DEFAULTS (style only, NOT the source video):\n"
+                        + json.dumps(base, ensure_ascii=False)
+                        + "\nReturn only the editor's overrides. Explicit requests beat reference defaults. "
+                          "For 'no zoom' return zoom:1; 'no fade' return fade_in:0,fade_out:0. "
+                          "Never copy reference source content or timestamps.")
     if provider == "openai":
         from openai import OpenAI
         client = OpenAI(api_key=env.get("OPENAI_API_KEY"), timeout=60, max_retries=1)
@@ -146,26 +189,26 @@ EDITOR REQUEST:
         raw = response.text
     else:
         raise ValueError("Prompt editing requires OpenAI or Gemini; local mode is not supported")
-    return validate_plan(json.loads(raw))
+    return merge_reference_plan(base, json.loads(raw))
 
 
 def current_plan() -> dict:
     prompt = os.getenv("EDIT_PROMPT", "").strip()
-    if not prompt:
+    if not prompt and not os.getenv("EDIT_REFERENCE_PATH", "").strip():
         return {}
-    if os.getenv("EDIT_PLAN_FOR") != prompt_digest(prompt):
+    if os.getenv("EDIT_PLAN_FOR") != plan_digest(prompt):
         raise ValueError("Editing prompt changed: analyze it again before processing")
     return validate_plan(json.loads(os.environ["EDIT_PLAN_JSON"]))
 
 
 def prepare_plan() -> dict:
     prompt = os.getenv("EDIT_PROMPT", "").strip()
-    if not prompt:
+    if not prompt and not os.getenv("EDIT_REFERENCE_PATH", "").strip():
         return {}
-    if os.getenv("EDIT_PLAN_FOR") != prompt_digest(prompt):
+    if os.getenv("EDIT_PLAN_FOR") != plan_digest(prompt):
         plan = compile_prompt(prompt)
         os.environ["EDIT_PLAN_JSON"] = json.dumps(plan, ensure_ascii=False)
-        os.environ["EDIT_PLAN_FOR"] = prompt_digest(prompt)
+        os.environ["EDIT_PLAN_FOR"] = plan_digest(prompt)
     plan = current_plan()
     if (plan.get("subtitle") or plan.get("caption_instructions")) and os.getenv("ENABLE_SUBTITLES", "true").lower() not in ("true", "1", "yes"):
         raise ValueError("Enable subtitles in Settings before applying caption requests")
