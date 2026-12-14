@@ -440,48 +440,36 @@ def _apply_ffmpeg_subtitles(
     output_path: Path,
     config: SubtitleConfig
 ) -> bool:
-    """Fallback: Apply subtitles using FFmpeg (less fancy, but reliable).
-    
-    Uses the ASS subtitle filter for styled text with the Bangers font.
-    """
-    logging.info("Using FFmpeg subtitle burn-in (fallback mode)")
-    
-    # Build FFmpeg subtitle filter with styling
-    # Note: FFmpeg uses a different syntax for fonts and colors
-    font_style = f"FontName={config.font_family},FontSize={config.font_size}"
-    color_hex = config.text_color.lstrip("#")
-    outline_hex = config.shadow_color.lstrip("#")
-    highlight_hex = config.highlight_color.lstrip("#")
-    
+    """Burn styled ASS captions with a bounded CPU encoder, including on GPU-less hosts."""
     import tempfile
+    from edit_director import media_info
 
-    # A relative safe filename avoids FFmpeg's multiple filter-escaping layers
-    # for source paths containing apostrophes, commas, brackets or colons.
-    with tempfile.TemporaryDirectory(prefix="autoshorts-subtitles-") as working_dir:
+    logging.info("Using FFmpeg subtitle burn-in (CPU libx264)")
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    # A safe relative ASS filename avoids multiple filter-escaping layers.
+    # Keep incomplete output private until it is probed successfully.
+    with tempfile.TemporaryDirectory(prefix=".autoshorts-subtitles-", dir=output_path.parent) as working_dir:
         ass_path = Path(working_dir) / "captions.ass"
+        temporary_output = Path(working_dir) / "subtitled.mp4"
         _convert_srt_to_ass(srt_path, ass_path, config)
         cmd = [
-            "ffmpeg", "-y",
+            "ffmpeg", "-y", "-nostdin", "-threads", "1",
             "-i", str(video_path.resolve()),
+            "-map", "0:v:0", "-map", "0:a:0?", "-filter_threads", "1",
             "-vf", "ass=filename=captions.ass",
-            "-c:v", "hevc_nvenc",
-            "-preset", "slow",
-            "-cq", "23",
-            "-c:a", "copy",
-            str(output_path.resolve())
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
+            "-threads", "1", "-pix_fmt", "yuv420p", "-c:a", "copy",
+            "-movflags", "+faststart", str(temporary_output.resolve()),
         ]
-        if set(subtitle_overrides()) - {"template"}:
-            cmd[cmd.index("-c:v") + 1] = "libx264"
-            cmd[cmd.index("-preset") + 1] = "veryfast"
-            cmd[cmd.index("-cq")] = "-crf"
-            cmd[-1:-1] = ["-threads", "1", "-filter_threads", "1", "-pix_fmt", "yuv420p"]
-        result = subprocess.run(cmd, cwd=working_dir, capture_output=True, text=True)
-    
-    if result.returncode != 0:
-        logging.error(f"FFmpeg subtitle burn-in failed: {result.stderr[:200]}")
-        return False
-    
-    return output_path.exists()
+        result = subprocess.run(cmd, cwd=working_dir, capture_output=True, text=True, timeout=900)
+        if result.returncode or not temporary_output.is_file() or not temporary_output.stat().st_size:
+            logging.error("FFmpeg subtitle burn-in failed: %s", result.stderr[-2000:])
+            return False
+        if not any(s.get("codec_type") == "video" for s in media_info(temporary_output)["streams"]):
+            logging.error("FFmpeg subtitle burn-in produced no video stream")
+            return False
+        temporary_output.replace(output_path)
+    return True
 
 
 def _convert_srt_to_ass(srt_path: Path, ass_path: Path, config: SubtitleConfig) -> None:

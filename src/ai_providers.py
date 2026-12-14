@@ -1867,6 +1867,24 @@ def _tag_with_gemini(prompt: str) -> SemanticTagResult:
     return _parse_tagging_response(response.text)
 
 
+def _create_tagging_completion(client, prompt: str, max_tokens: int):
+    """Use the configured tagging model; retry a missing model on the configured main model once."""
+    primary = os.getenv("OPENAI_MODEL", "").strip() or "gpt-4o-mini"
+    model = os.getenv("OPENAI_TAGGING_MODEL", "").strip() or primary
+    options = {
+        "messages": [{"role": "user", "content": prompt}],
+        "max_completion_tokens": max_tokens,
+        "response_format": {"type": "json_object"},
+    }
+    try:
+        return client.chat.completions.create(model=model, **options)
+    except Exception as exc:
+        if getattr(exc, "status_code", None) != 404 or model == primary:
+            raise
+        logging.warning("Tagging model %s unavailable (404); retrying configured OPENAI_MODEL=%s", model, primary)
+        return client.chat.completions.create(model=primary, **options)
+
+
 def _tag_with_openai(prompt: str) -> SemanticTagResult:
     """Use OpenAI API for semantic tagging."""
     api_key = os.getenv("OPENAI_API_KEY", "")
@@ -1875,14 +1893,7 @@ def _tag_with_openai(prompt: str) -> SemanticTagResult:
     
     from openai import OpenAI
     client = OpenAI(api_key=api_key)
-    model_name = os.getenv("OPENAI_MODEL", "gpt-4o-mini")  # Use cheaper model for tagging
-    
-    response = client.chat.completions.create(
-        model=model_name,
-        messages=[{"role": "user", "content": prompt}],
-        max_completion_tokens=2000,  # Increased for gpt-5-mini
-        response_format={"type": "json_object"}
-    )
+    response = _create_tagging_completion(client, prompt, 2000)
     
     return _parse_tagging_response(response.choices[0].message.content)
 
@@ -1995,15 +2006,7 @@ Respond with ONLY valid JSON:
             api_key = os.getenv("OPENAI_API_KEY", "")
             from openai import OpenAI
             client = OpenAI(api_key=api_key)
-            # Use the dedicated tagging model if set, otherwise fallback
-            tagging_model = os.getenv("OPENAI_TAGGING_MODEL", os.getenv("OPENAI_MODEL", "gpt-4o-mini"))
-            
-            response = client.chat.completions.create(
-                model=tagging_model,
-                messages=[{"role": "user", "content": prompt}],
-                max_completion_tokens=4096,
-                response_format={"type": "json_object"}
-            )
+            response = _create_tagging_completion(client, prompt, 4096)
             
             # Check for non-success finish reasons
             finish_reason = response.choices[0].finish_reason
